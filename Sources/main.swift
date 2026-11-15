@@ -585,6 +585,7 @@ final class VolumeHUD {
         label.font = .systemFont(ofSize: 14, weight: .medium)
         label.maximumNumberOfLines = 1
         label.stringValue = muted ? "\(deviceLabel)  Muted" : "\(deviceLabel)  \(volume)"
+        positionOnCursorScreen(w)
         w.orderFrontRegardless()
         hideTimer?.invalidate()
         hideTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
@@ -602,6 +603,7 @@ final class VolumeHUD {
         label.maximumNumberOfLines = 3
         label.lineBreakMode = .byWordWrapping
         label.stringValue = text
+        positionOnCursorScreen(w)
         w.orderFrontRegardless()
         hideTimer?.invalidate()
         hideTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
@@ -609,12 +611,16 @@ final class VolumeHUD {
         }
     }
 
+    private func positionOnCursorScreen(_ window: NSWindow) {
+        let cursor = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main else { return }
+        window.setFrameOrigin(NSPoint(x: screen.frame.midX - window.frame.width / 2,
+                                      y: screen.frame.minY + 100))
+    }
+
     private func build() {
         let size = NSSize(width: 260, height: 80)
-        let screen = NSScreen.main!.frame
-        let rect = NSRect(x: (screen.width - size.width) / 2,
-                          y: 100,
-                          width: size.width, height: size.height)
+        let rect = NSRect(origin: .zero, size: size)
         let w = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
         w.isOpaque = false
         w.backgroundColor = .clear
