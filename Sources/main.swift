@@ -604,6 +604,7 @@ final class VolumeHUD {
         label.font = .systemFont(ofSize: 14, weight: .medium)
         label.maximumNumberOfLines = 1
         label.stringValue = muted ? "\(deviceLabel)  Muted" : "\(deviceLabel)  \(volume)"
+        positionOnCursorScreen(w)
         w.orderFrontRegardless()
         hideTimer?.invalidate()
         hideTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
@@ -621,6 +622,7 @@ final class VolumeHUD {
         label.maximumNumberOfLines = 3
         label.lineBreakMode = .byWordWrapping
         label.stringValue = text
+        positionOnCursorScreen(w)
         w.orderFrontRegardless()
         hideTimer?.invalidate()
         hideTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
@@ -628,12 +630,16 @@ final class VolumeHUD {
         }
     }
 
+    private func positionOnCursorScreen(_ window: NSWindow) {
+        let cursor = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main else { return }
+        window.setFrameOrigin(NSPoint(x: screen.frame.midX - window.frame.width / 2,
+                                      y: screen.frame.minY + 100))
+    }
+
     private func build() {
         let size = NSSize(width: 260, height: 80)
-        let screen = NSScreen.main!.frame
-        let rect = NSRect(x: (screen.width - size.width) / 2,
-                          y: 100,
-                          width: size.width, height: size.height)
+        let rect = NSRect(origin: .zero, size: size)
         let w = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
         w.isOpaque = false
         w.backgroundColor = .clear
@@ -697,6 +703,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var followAudioOutput: Bool {
         get { UserDefaults.standard.object(forKey: "followAudioOutput") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "followAudioOutput") }
+    }
+
+    var showInDock: Bool {
+        UserDefaults.standard.object(forKey: "showInDock") as? Bool ?? true
     }
 
     var devices: [SonosDevice] = []
@@ -1274,6 +1284,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         followItem.toolTip = "When the Mac's audio output is a device with its own volume (AirPods, Bluetooth headphones, speakers), volume keys control it. When output is the TV over HDMI, keys control the TV."
         menu.addItem(followItem)
 
+        let dockItem = NSMenuItem(title: "Show in Dock", action: #selector(toggleShowInDock), keyEquivalent: "")
+        dockItem.target = self
+        dockItem.state = showInDock ? .on : .off
+        menu.addItem(dockItem)
+
         let pauseItem = NSMenuItem(title: paused ? "Resume key hijack" : "Pause key hijack",
                                    action: #selector(togglePause), keyEquivalent: "")
         pauseItem.target = self
@@ -1321,6 +1336,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func toggleFollowAudio() {
         followAudioOutput.toggle()
+        rebuildMenu()
+    }
+    @objc func toggleShowInDock() {
+        let show = !showInDock
+        guard NSApp.setActivationPolicy(show ? .regular : .accessory) else { return }
+        UserDefaults.standard.set(show, forKey: "showInDock")
         rebuildMenu()
     }
     @objc func togglePause() {
@@ -1800,5 +1821,5 @@ final class MixerSliderRow: NSView {
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(delegate.showInDock ? .regular : .accessory)
 app.run()
