@@ -183,6 +183,7 @@ final class SonosDiscovery {
         NSLog("VolumeKey: scanning subnets: \(prefixes)")
 
         var sonosIPs = [String]()
+        var liveIPByUUID = [String: String]()   // RINCON → IP that answered the scan
         let lock = NSLock()
         let group = DispatchGroup()
         let scanQueue = DispatchQueue(label: "sonos.scan", attributes: .concurrent)
@@ -196,7 +197,13 @@ final class SonosDiscovery {
                                                   path: "/xml/device_description.xml",
                                                   timeoutSec: 1),
                        resp.status == 200, !resp.body.isEmpty {
-                        lock.lock(); sonosIPs.append(ip); lock.unlock()
+                        lock.lock()
+                        sonosIPs.append(ip)
+                        if let r = resp.body.range(of: "<UDN>uuid:"),
+                           let e = resp.body.range(of: "</UDN>", range: r.upperBound..<resp.body.endIndex) {
+                            liveIPByUUID[String(resp.body[r.upperBound..<e.lowerBound])] = ip
+                        }
+                        lock.unlock()
                     }
                 }
             }
@@ -208,10 +215,10 @@ final class SonosDiscovery {
             DispatchQueue.main.async { self.onComplete?() }
             return
         }
-        fetchTopology(from: sonosIPs)
+        fetchTopology(from: sonosIPs, liveIPs: liveIPByUUID)
     }
 
-    private func fetchTopology(from ips: [String], attempt: Int = 0) {
+    private func fetchTopology(from ips: [String], liveIPs: [String: String], attempt: Int = 0) {
         DispatchQueue.global(qos: .utility).async {
             for ip in ips {
                 let body = """
@@ -234,7 +241,7 @@ final class SonosDiscovery {
                         .replacingOccurrences(of: "&gt;", with: ">")
                         .replacingOccurrences(of: "&quot;", with: "\"")
                         .replacingOccurrences(of: "&amp;", with: "&")
-                    self.parseZones(unescaped)
+                    self.parseZones(unescaped, liveIPs: liveIPs)
                     DispatchQueue.main.async { self.onComplete?() }
                     return
                 }
@@ -245,7 +252,7 @@ final class SonosDiscovery {
         }
     }
 
-    private func parseZones(_ xml: String) {
+    private func parseZones(_ xml: String, liveIPs: [String: String]) {
         // For each <ZoneGroup Coordinator="..." ...> ... </ZoneGroup>,
         // collect all top-level <ZoneGroupMember .../> entries (excluding nested <Satellite/> which are bonded HT slaves).
         var idx = xml.startIndex
@@ -283,7 +290,19 @@ final class SonosDiscovery {
                 let zoneName = attr(attrs, "ZoneName") ?? "Unknown"
                 let location = attr(attrs, "Location") ?? ""
                 let uuid = attr(attrs, "UUID") ?? location
-                guard let url = URL(string: location), let host = url.host else { continue }
+                // After a DHCP reshuffle the topology's Location can carry a
+                // stale IP for hours while the device answers elsewhere; the
+                // subnet scan's device-description IPs are live ground truth.
+                let topoHost = URL(string: location)?.host
+                let host: String
+                if let live = liveIPs[uuid] {
+                    if let t = topoHost, t != live {
+                        NSLog("VolumeKey: topology lists \(zoneName) at \(t) but it answers at \(live) — using \(live)")
+                    }
+                    host = live
+                } else if let t = topoHost {
+                    host = t
+                } else { continue }
 
                 // Parse Satellite tags inside this ZoneGroupMember body
                 var sats: [SonosMember] = []
@@ -296,7 +315,7 @@ final class SonosDiscovery {
                     let satLoc = attr(satAttrs, "Location") ?? ""
                     let satUUID = attr(satAttrs, "UUID") ?? satLoc
                     let chanMap = attr(satAttrs, "HTSatChanMapSet") ?? ""
-                    guard let satURL = URL(string: satLoc), let satHost = satURL.host else { continue }
+                    guard let satHost = liveIPs[satUUID] ?? URL(string: satLoc)?.host else { continue }
                     let label = labelForSatellite(uuid: satUUID, fallback: satName, channelMap: chanMap)
                     sats.append(SonosMember(name: label, ip: satHost, uuid: satUUID))
                 }
